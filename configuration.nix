@@ -28,6 +28,7 @@
   nix-homebrew = {
     enable = true;
     inherit user;
+    autoMigrate = true;
   };
   homebrew = {
     enable = true;
@@ -41,6 +42,7 @@
       "wezterm"
       "claude-code"
       "codex"
+      "temurin@17"
     ];
   };
 }
