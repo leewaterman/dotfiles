@@ -35,6 +35,7 @@ in
       push = "git push";
       pull = "git pull";
       m = "git switch main";
+      vi = "nvim";
       cc = "claude --dangerously-skip-permissions";
       co = "codex --full-auto";
     };
