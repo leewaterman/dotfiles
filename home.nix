@@ -58,19 +58,24 @@ in
   ];
 
   # Activation runs with a minimal PATH, so both steps below put node and the
-  # standard macOS tools (awk etc., used by avdmanager) on it themselves.
+  # standard macOS tools (awk etc., used by avdmanager) on it themselves. Each
+  # runs in a ( subshell ) so that PATH change can't leak into home-manager's
+  # own later steps, which need GNU coreutils (readlink -e) ahead of /usr/bin.
   home.activation.cordovaCli = lib.hm.dag.entryAfter [ "writeBoundary" ] ''
+    (
     export PATH="${pkgs.nodejs}/bin:/usr/bin:/bin:$PATH"
     if [ "$("${npmGlobal}/bin/cordova" --version 2>/dev/null)" != "${cordovaVersion}" ]; then
       run env NPM_CONFIG_PREFIX="${npmGlobal}" \
         npm install --global --no-fund --no-audit --no-update-notifier "cordova@${cordovaVersion}"
     fi
+    )
   '';
 
   # Install the Android SDK packages above and create a test emulator. Google's
   # SDK licenses must be accepted by a person first, so until they are this only
   # prints what to run. sdkmanager comes from the android-commandlinetools cask.
   home.activation.androidSdk = lib.hm.dag.entryAfter [ "writeBoundary" ] ''
+    (
     export JAVA_HOME="${javaHome}"
     export PATH="/usr/bin:/bin:$PATH"
     sdkmanager=/opt/homebrew/bin/sdkmanager
@@ -93,6 +98,7 @@ in
           --package "system-images;android-36;google_apis;arm64-v8a" </dev/null
       fi
     fi
+    )
   '';
 
   programs.zsh = {
