@@ -5,6 +5,7 @@ home/.config/herdr/*.sock
 home/.config/herdr/*.sock.*
 home/.config/herdr/.plugins.lock
 home/.config/herdr/session-snapshots/
+home/.config/herdr/sessions/
 
 # macOS + nix build noise
 .DS_Store
