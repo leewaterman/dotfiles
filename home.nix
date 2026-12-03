@@ -52,6 +52,8 @@ in
     LANG = "en_US.UTF-8";  # CocoaPods refuses to run without a UTF-8 locale
   };
   home.sessionPath = [
+    # tools that install themselves here (treehouse, no-mistakes)
+    "${config.home.homeDirectory}/.local/bin"
     "${npmGlobal}/bin"
     "${androidHome}/platform-tools"
     "${androidHome}/emulator"
