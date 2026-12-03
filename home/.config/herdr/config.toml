@@ -16,3 +16,9 @@ copy_mode  = "prefix+y"  # herdr's copy-mode entry key; copy-mode's own internal
 [ui]
 # Agents panel order: explicit choice of "spaces" (grouped by space, the default) over "priority".
 agent_panel_sort = "spaces"
+# Show agent state as distinct glyphs (not just small colored dots) and spell it
+# out on each agent row, so "working" vs "done" is obvious at a glance.
+status_indicators = "symbols"
+
+[ui.sidebar.agents]
+rows = [["state_icon", "state_text", "workspace", "tab"], ["terminal_title_stripped"]]

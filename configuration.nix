@@ -38,13 +38,54 @@
     brews = [
       "gh"
       "herdr"
-      "node"
+      "mas"  # Mac App Store CLI, used below to install Xcode
+      # cordova-ios: CocoaPods for plugins, ios-deploy to run on a real iPhone
+      "cocoapods"
+      "ios-deploy"
     ];
     casks = [
       "wezterm"
       "claude-code"
       "codex"
-      "temurin@17"
+      "temurin@17"                # JDK 17 for cordova-android / Gradle
+      "android-studio"            # emulator, logcat, debugging
+      "android-commandlinetools"  # sdkmanager, used by home.nix to install the SDK
     ];
   };
+
+  # Xcode comes from the Mac App Store, not Homebrew. It is installed here rather
+  # than through homebrew.masApps because mas 7 needs root to install apps, and
+  # brew bundle runs as the user with no way to prompt for a password, so it
+  # fails and aborts the whole activation. This step runs as root, after brew
+  # bundle has installed mas, and only warns on failure (e.g. not signed in to
+  # the App Store yet) so a fresh Mac still finishes bootstrapping.
+  #
+  # Once Xcode is there it becomes the active developer directory, and the iOS
+  # simulator runtime (no longer bundled with Xcode) is downloaded. Both of those
+  # need Apple's Xcode license accepted, which a person has to do, so until then
+  # this only prints the command to run.
+  system.activationScripts.postActivation.text = ''
+    if [ ! -d /Applications/Xcode.app ]; then
+      echo "installing Xcode from the Mac App Store (large download)..." >&2
+      if ! /opt/homebrew/bin/mas install 497799835; then
+        echo "warning: Xcode install failed. Sign in to the App Store app, then run ./rebuild.sh again." >&2
+      fi
+    fi
+    if [ -d /Applications/Xcode.app ]; then
+      if [ "$(/usr/bin/xcode-select -p)" != /Applications/Xcode.app/Contents/Developer ]; then
+        /usr/bin/xcode-select -s /Applications/Xcode.app
+      fi
+      if ! /usr/bin/xcodebuild -license check >/dev/null 2>&1; then
+        echo "warning: accept the Xcode license once, then run ./rebuild.sh again:" >&2
+        echo "  sudo xcodebuild -license" >&2
+      else
+        /usr/bin/xcodebuild -runFirstLaunch >/dev/null
+        if ! /usr/bin/sudo -u ${user} /usr/bin/xcrun simctl list runtimes 2>/dev/null | grep -q '^iOS '; then
+          echo "downloading the iOS simulator runtime..." >&2
+          /usr/bin/sudo -u ${user} /usr/bin/xcodebuild -downloadPlatform iOS \
+            || echo "warning: iOS simulator download failed; run ./rebuild.sh again to retry." >&2
+        fi
+      fi
+    fi
+  '';
 }
