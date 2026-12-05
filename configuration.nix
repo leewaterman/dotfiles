@@ -47,6 +47,8 @@
       "wezterm"
       "claude-code"
       "codex"
+      "antigravity"
+      "antigravity-cli"
       "temurin@17"                # JDK 17 for cordova-android / Gradle
       "android-studio"            # emulator, logcat, debugging
       "android-commandlinetools"  # sdkmanager, used by home.nix to install the SDK
