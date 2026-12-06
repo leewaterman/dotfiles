@@ -40,11 +40,6 @@ in
     nodejs
     gradle    # cordova-android uses it to generate each project's gradle wrapper
   ];
-  # Hermes Agent (hermes, hermes-acp) from the flake input in flake.nix. Only
-  # the command line: no gateway service. Its state stays in ~/.hermes.
-  # Its flake builds nothing for Intel Macs, so an x86_64-darwin build leaves
-  # it out instead of failing.
-  programs.hermes-agent.enable = pkgs.stdenv.hostPlatform.isAarch64;
   fonts.fontconfig.enable = true;
   home.sessionVariables = {
     EDITOR = "nvim";
