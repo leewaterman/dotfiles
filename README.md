@@ -30,7 +30,6 @@ Running the switch builds:
 - Editor (Neovim config with the rose-pine moon theme)
 - Terminal (WezTerm config with the rose-pine moon theme and dimmed unfocused windows)
 - Agent configs (Claude, Codex, opencode all share one AGENTS.md)
-- Hermes Agent's command line (`hermes`), from Nous Research's own Nix flake (see "Hermes Agent" below)
 - Optional Pi theme and local extensions, generic UI settings and model overrides, plus two deliberately pinned third-party Pi packages
 
 ## Prerequisites
@@ -38,7 +37,6 @@ Running the switch builds:
 - Apple Silicon Mac, by default.
 - Intel Mac: change one line.
   In `configuration.nix`, set `nixpkgs.hostPlatform = "x86_64-darwin";` (the comment right there tells you the same thing).
-  Hermes Agent is then left out, because its flake has no Intel Mac build.
 
 ## Fresh-machine setup
 
@@ -134,7 +132,7 @@ If you don't use it, just remove it from `brews` in your copy.
 ## Repo tour
 
 - `flake.nix` - the entry point.
-  Wires up nixpkgs, nix-darwin, home-manager, nix-homebrew, and Hermes Agent's flake, and declares the `mac` machine.
+  Wires up nixpkgs, nix-darwin, home-manager, and nix-homebrew, and declares the `mac` machine.
 - `configuration.nix` - system-level config: macOS defaults, Homebrew.
 - `home.nix` - user-level config: shell, packages, prompt, and the symlinks described below.
 - `rebuild.sh` - re-applies the config after the first switch.
@@ -146,24 +144,6 @@ If you don't use it, just remove it from `brews` in your copy.
 The files under `home/` are the real files - editing them here is editing your live config, no rebuild needed to see the change in your editor.
 `home.nix` uses `mkOutOfStoreSymlink` to point paths like `~/.config/nvim` straight at `home/.config/nvim` in this repo, so the two never drift out of sync.
 You only run `./rebuild.sh` when you change something that isn't just a symlinked file, like a package list or a system default.
-
-## Hermes Agent
-
-[Hermes Agent](https://hermes-agent.nousresearch.com) is installed from Nous Research's own flake, through its Home Manager module (`programs.hermes-agent.enable` in `home.nix`).
-That puts `hermes` and `hermes-acp` on your PATH and sets `HERMES_HOME` to `~/.hermes`; it runs no gateway service.
-Run `hermes setup` once to choose a model provider.
-
-Why not Homebrew or the install script:
-
-- Hermes's [platform support page](https://hermes-agent.nousresearch.com/docs/getting-started/platform-support) lists `brew install hermes-agent` as unsupported.
-  The formula also pulls in Homebrew's `node` and `ripgrep`, and `/opt/homebrew/bin` comes before the Nix packages on PATH, so they would replace the Nix `node` that Cordova uses.
-- Its `install.sh` appends a PATH line to `~/.zshrc`, which home-manager links read-only, so the install fails at that step.
-
-Hermes's docs call the Nix flake a best-effort (Tier 2) install path, so `flake.nix` pins `hermes-agent.url` to a release tag.
-That tag is v0.23.0, the last release that builds on Apple Silicon: later releases fail a dependency hash check on macOS ([NousResearch/hermes-agent#150713](https://github.com/NousResearch/hermes-agent/issues/150713)).
-Nix has no prebuilt copy of Hermes, so the first `./rebuild.sh` after a tag change builds it locally.
-`hermes update` does not work on a Nix install.
-To update once that issue is fixed, change the tag in `flake.nix`, run `nix flake update hermes-agent`, then `./rebuild.sh`.
 
 ## Optional Pi configuration
 
