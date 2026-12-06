@@ -38,6 +38,7 @@
     brews = [
       "gh"
       "herdr"
+      "llama.cpp"  # llama-server, used by ~/Models/bin/start-qwen-flash-next.sh
       "mas"  # Mac App Store CLI, used below to install Xcode
       # cordova-ios: CocoaPods for plugins, ios-deploy to run on a real iPhone
       "cocoapods"
