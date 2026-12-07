@@ -175,8 +175,8 @@ final class MacSystem: SwitchSystem {
         let running = jobs.compactMapValues { $0 > 0 ? $0 : nil }
         let (processes, groups, leaders, owners) = try jobProcesses(running: running, sockets: sockets)
         guard jobs == (try jobList()) else { throw Transition() }
-        guard running.allSatisfy({ leaders[$0.key] == $0.value }) else {
-            throw Problem("A launchd job process does not match its agent configuration.", conflict: true)
+        if let job = Job.allCases.first(where: { running[$0] != leaders[$0] }) {
+            throw Problem("The \(layout.label(job)) job does not match its agent configuration. If you upgraded its engine or edited its agent, restart the job or log out and back in. See the README.", conflict: true)
         }
         return Snapshot(loaded: Set(jobs.keys), running: running, processes: processes, listeners: sockets, groups: groups, endpointOwners: owners)
     }

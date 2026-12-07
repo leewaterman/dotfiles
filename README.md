@@ -111,6 +111,12 @@ rm "$HOME/Library/LaunchAgents/local.qwen4.switcher.plist"
 rm -r "$HOME/Applications/Qwen4 Switcher.app"
 ```
 
+### After updating an engine or its agent
+
+An engine can keep running from the old Homebrew install after the executable path changes. The menu reports **Conflict** and names the affected job instead of offering a switch.
+
+If you just upgraded the serving engine and no switch is pending, restart only its job after active requests finish. For llama.cpp, run `launchctl kickstart -k "gui/$(id -u)/local.qwen4.server"`; for Splash, run `launchctl kickstart -k "gui/$(id -u)/local.qwen4.splash"`. This briefly interrupts service. If you edited the agent plist, log out and back in to reload it. Wait for the menu to verify the serving engine before switching. For a pending switch, use the recovery steps below instead.
+
 ### If recovery cannot finish
 
 Quit the switcher before changing anything manually. If an agent or the relay changed during the switch, restore its previous file or package version and reopen the app to retry automatic recovery. If it still cannot recover, use the saved `transaction.json` in `~/Library/Application Support/Qwen4 Switcher` to identify the previous engine. Keep this record while you investigate.
