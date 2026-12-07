@@ -34,6 +34,16 @@ struct Transition: LocalizedError {
     var errorDescription: String? { "Launchd ownership is changing. Check again." }
 }
 
+struct UnverifiedJob: LocalizedError {
+    let job: Job
+    let label: String
+    let awaitingExec: Bool
+
+    var errorDescription: String? {
+        "The \(label) job does not match its agent configuration. If you upgraded its engine or edited its agent, restart the job or log out and back in. See the README."
+    }
+}
+
 struct Listener: Hashable {
     let pid: pid_t
     let address: String
@@ -175,6 +185,7 @@ actor Switcher {
     private func locked(_ body: () async throws -> Status) async -> Status {
         do { return try await journal.locked(body) ?? .switching }
         catch let error as Problem where error.conflict { return .conflict(error.message) }
+        catch let error as UnverifiedJob { return .conflict(error.localizedDescription) }
         catch { return .unavailable(error.localizedDescription) }
     }
 
@@ -271,12 +282,18 @@ actor Switcher {
             var lastFailure: String?
             do {
                 try await wait(limit: startLimit, fallback: "\(engine.title) did not become ready in time.") {
-                    let before = try self.inspect(system)
-                    try self.requireStopped(engine.other, in: before)
-                    guard system.ownsEndpoint(job, in: before) else { return false }
-                    do { try await system.verify(job) }
-                    catch { lastFailure = error.localizedDescription; return false }
-                    return before == (try self.inspect(system))
+                    do {
+                        let before = try self.inspect(system)
+                        try self.requireStopped(engine.other, in: before)
+                        guard system.ownsEndpoint(job, in: before) else { return false }
+                        do { try await system.verify(job) }
+                        catch { lastFailure = error.localizedDescription; return false }
+                        return before == (try self.inspect(system))
+                    } catch let pending as UnverifiedJob where pending.job == job && pending.awaitingExec {
+                        // launchd can publish the new PID before it execs the expected binary.
+                        lastFailure = pending.localizedDescription
+                        return false
+                    }
                 }
             } catch let failure as Problem where !failure.conflict {
                 if let lastFailure { throw Problem("\(failure.message) \(lastFailure)") }

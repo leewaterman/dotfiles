@@ -46,6 +46,23 @@ final class SwitcherTests: XCTestCase {
         XCTAssertEqual(system.exitsAndStarts.filter { $0 == .start(.llama) }.count, 1)
     }
 
+    func testNewJobCanExecAfterLaunchdPublishesItsPID() async throws {
+        let system = ServiceFixture(.llama)
+        system.bootstrapObservation = UnverifiedJob(job: .splash, label: "local.qwen4.splash", awaitingExec: true)
+        let result = await controller(system).switchFrom(.llama)
+        XCTAssertEqual(result, .serving(.splash))
+        XCTAssertEqual(system.exitsAndStarts, [.exit(.llama), .start(.splash), .start(.relay)])
+    }
+
+    func testNewJobWithUnexpectedListenerDoesNotGetStartupGrace() async throws {
+        let system = ServiceFixture(.llama)
+        system.bootstrapObservation = UnverifiedJob(job: .splash, label: "local.qwen4.splash", awaitingExec: false)
+        let result = await controller(system).switchFrom(.llama)
+        guard case .serving(.llama, let note) = result else { return XCTFail("Expected rollback, got \(result)") }
+        XCTAssertTrue(note?.contains("does not match its agent configuration") == true)
+        XCTAssertEqual(system.exitsAndStarts, [.exit(.llama), .start(.splash), .exit(.splash), .start(.llama)])
+    }
+
     func testBootoutErrorIsNotFinalWhileTheOutgoingJobDrains() async throws {
         let system = ServiceFixture(.splash)
         system.delayedBootout = .splash
@@ -125,6 +142,8 @@ private final class ServiceFixture {
     var lingering: Job?
     var delayedBootout: Job?
     var pendingExit: (job: Job, observations: Int)?
+    var bootstrapObservation: UnverifiedJob?
+    var observedBootstrap: UnverifiedJob?
     var foreignPort: Int?
     var refuseRestart: Job?
     var faults: [Job: Fault] = [:]
@@ -143,6 +162,10 @@ private final class ServiceFixture {
 
 extension ServiceFixture: SwitchSystem {
     func snapshot() throws -> Snapshot {
+        if let observed = observedBootstrap {
+            observedBootstrap = nil
+            throw observed
+        }
         if let pending = pendingExit {
             if pending.observations == 0 {
                 pendingExit = nil
@@ -202,6 +225,10 @@ extension ServiceFixture: SwitchSystem {
         loaded.insert(job)
         processes[job] = [Self.pid(job)]
         exitsAndStarts.append(.start(job))
+        if bootstrapObservation?.job == job {
+            observedBootstrap = bootstrapObservation
+            bootstrapObservation = nil
+        }
     }
 
     func bootout(_ job: Job, timeout: Duration) throws {
