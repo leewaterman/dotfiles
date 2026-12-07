@@ -94,12 +94,13 @@ final class MacSystem: SwitchSystem {
     private let relayDigest: SHA256.Digest
     private let api: APICheck
     private let session: URLSession
-    private let fixture: Bool
+    private let llamaExecutable: String
+    private let splashExecutable: String
+    private let splashEngine: String
     let fingerprint: String
 
-    init(layout: AgentLayout, fixture: Bool = false) throws {
+    init(layout: AgentLayout) throws {
         self.layout = layout
-        self.fixture = fixture
         guard (try Self.command("/bin/launchctl", ["manageruid"])).text.trimmingCharacters(in: .whitespacesAndNewlines) == String(getuid()),
               (try Self.command("/bin/launchctl", ["managername"])).text.trimmingCharacters(in: .whitespacesAndNewlines) == "Aqua" else {
             throw Problem("The app is not in the user’s GUI launchd session.")
@@ -131,9 +132,20 @@ final class MacSystem: SwitchSystem {
               [model, weights, draft, relay.arguments[2]].allSatisfy({ $0.hasPrefix("/") && FileManager.default.isReadableFile(atPath: $0) }) else {
             throw Problem("Agent settings or model files do not match the required ports, model and context.")
         }
+        self.llamaExecutable = URL(fileURLWithPath: llama.binary).resolvingSymlinksInPath().path
+        let splashFormula = URL(fileURLWithPath: splash.binary).resolvingSymlinksInPath()
+            .deletingLastPathComponent().deletingLastPathComponent()
+        self.splashExecutable = splashFormula.appendingPathComponent("libexec/python/bin/python3").resolvingSymlinksInPath().path
+        self.splashEngine = splashFormula.appendingPathComponent("libexec/engine/splash").resolvingSymlinksInPath().path
+        guard [splashExecutable, splashEngine].allSatisfy({
+            $0.hasPrefix(splashFormula.path + "/libexec/") && FileManager.default.isExecutableFile(atPath: $0)
+        }) else { throw Problem("The Splash formula is missing its server or native engine.") }
         let relayFile = try Data(contentsOf: URL(fileURLWithPath: relay.arguments[2]))
         self.relayDigest = SHA256.hash(data: relayFile)
         hash.update(data: Data(relayDigest))
+        for path in [llamaExecutable, splashExecutable, splashEngine] {
+            hash.update(data: Data(SHA256.hash(data: Data(path.utf8))))
+        }
         self.fingerprint = hash.finalize().map { String(format: "%02x", $0) }.joined()
         self.agents = loaded
         self.agentBytes = agentBytes
@@ -160,20 +172,19 @@ final class MacSystem: SwitchSystem {
     func snapshot() throws -> Snapshot {
         let jobs = try jobList()
         let sockets = try listeners()
-        let observed = Set(jobs.values).union(sockets.map(\.pid))
-        let (processes, configured) = try jobProcesses(observed: observed)
-        guard jobs == (try jobList()) else { throw Transition() }
         let running = jobs.compactMapValues { $0 > 0 ? $0 : nil }
-        guard running.allSatisfy({ configured[$0.key, default: []].contains($0.value) }) else {
+        let (processes, groups, leaders, owners) = try jobProcesses(running: running, sockets: sockets)
+        guard jobs == (try jobList()) else { throw Transition() }
+        guard running.allSatisfy({ leaders[$0.key] == $0.value }) else {
             throw Problem("A launchd job process does not match its agent configuration.", conflict: true)
         }
-        return Snapshot(loaded: Set(jobs.keys), running: running, processes: processes, listeners: sockets)
+        return Snapshot(loaded: Set(jobs.keys), running: running, processes: processes, listeners: sockets, groups: groups, endpointOwners: owners)
     }
 
     func checkOwnership(_ snapshot: Snapshot) throws {
         for listener in snapshot.listeners {
             let matches = Job.allCases.filter { job in
-                snapshot.processes[job, default: []].contains(listener.pid) && matchesEndpoint(listener, job: job)
+                snapshot.endpointOwners[job, default: []].contains(listener.pid) && matchesEndpoint(listener, job: job)
             }
             guard matches.count == 1 || isTailscale(listener) else {
                 throw Problem("An unexpected process is listening on port \(listener.port).", conflict: true)
@@ -182,7 +193,7 @@ final class MacSystem: SwitchSystem {
     }
 
     func ownsEndpoint(_ job: Job, in snapshot: Snapshot) -> Bool {
-        guard let pid = snapshot.running[job], snapshot.processes[job] == [pid] else { return false }
+        guard let pid = snapshot.running[job], snapshot.groups[job] == [pid] else { return false }
         return snapshot.listeners.contains { $0.pid == pid && matchesEndpoint($0, job: job) }
     }
 
@@ -211,7 +222,9 @@ final class MacSystem: SwitchSystem {
 
     func enable(_ job: Job) throws { try lifecycle("enable", job) }
     func disable(_ job: Job) throws { try lifecycle("disable", job) }
-    func bootout(_ job: Job) throws { try lifecycle("bootout", job) }
+    func groupHasExited(_ pgid: pid_t) -> Bool { pgid > 1 && kill(-pgid, 0) == -1 && errno == ESRCH }
+
+    func bootout(_ job: Job, timeout: Duration) throws { try lifecycle("bootout", job, timeout: timeout) }
     func bootstrap(_ job: Job) throws {
         guard try Data(contentsOf: layout.plist(job)) == agentBytes[job], let agent = agents[job],
               FileManager.default.isExecutableFile(atPath: agent.binary) else {
@@ -225,9 +238,9 @@ final class MacSystem: SwitchSystem {
                          failure: "Could not bootstrap the \(job.rawValue) agent.")
     }
 
-    private func lifecycle(_ subcommand: String, _ job: Job) throws {
+    private func lifecycle(_ subcommand: String, _ job: Job, timeout: Duration = .seconds(8)) throws {
         try Self.require("/bin/launchctl", [subcommand, "gui/\(getuid())/\(layout.label(job))"],
-                         failure: "Could not \(subcommand) the \(job.rawValue) agent.")
+                         failure: "Could not \(subcommand) the \(job.rawValue) agent.", timeout: timeout)
     }
 
     private func jobList() throws -> [Job: pid_t] {
@@ -271,18 +284,17 @@ final class MacSystem: SwitchSystem {
         return listeners
     }
 
-    private func jobProcesses(observed: Set<pid_t>) throws -> (all: [Job: Set<pid_t>], configured: [Job: Set<pid_t>]) {
+    private func jobProcesses(running: [Job: pid_t], sockets: Set<Listener>) throws -> (
+        members: [Job: Set<pid_t>], groups: [Job: Set<pid_t>], leaders: [Job: pid_t], owners: [Job: Set<pid_t>]
+    ) {
         guard let llama = agents[.llama], let splash = agents[.splash], let relay = agents[.relay] else {
             throw Problem("Agent configuration is incomplete.")
         }
-        let llamaBinary = URL(fileURLWithPath: llama.binary).resolvingSymlinksInPath().path
-        let splashBinary = URL(fileURLWithPath: splash.binary).resolvingSymlinksInPath().path
-        // Homebrew Splash execs the Python in its own formula, not a shared Python installation.
-        let splashRoot = URL(fileURLWithPath: splashBinary).deletingLastPathComponent().deletingLastPathComponent().path
-        let brewBin = URL(fileURLWithPath: splash.binary).deletingLastPathComponent().deletingLastPathComponent()
-        let splashPython = brewBin.appendingPathComponent("opt/splash/libexec/python/bin/python3").resolvingSymlinksInPath().path
-        var result: [Job: Set<pid_t>] = [:]
-        var configured: [Job: Set<pid_t>] = [:]
+        let observed = Set(running.values).union(sockets.map(\.pid))
+        var groups: [Job: Set<pid_t>] = [:]
+        var membersByGroup: [pid_t: Set<pid_t>] = [:]
+        var leaders: [Job: pid_t] = [:]
+        var owners: [Job: Set<pid_t>] = [:]
         var pids = [pid_t](repeating: 0, count: max(256, Int(proc_listallpids(nil, 0)) * 2))
         let bufferBytes = Int32(pids.count * MemoryLayout<pid_t>.stride)
         let count = pids.withUnsafeMutableBytes { proc_listallpids($0.baseAddress, bufferBytes) }
@@ -291,32 +303,38 @@ final class MacSystem: SwitchSystem {
             var info = proc_bsdinfo()
             let size = Int32(MemoryLayout<proc_bsdinfo>.size)
             guard proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &info, size) == size, info.pbi_uid == getuid(),
-                  let path = Self.executable(pid) else { continue }
-            let name = URL(fileURLWithPath: path).lastPathComponent.lowercased()
-            let shell = ["sh", "bash", "zsh"].contains(name)
-            let python = name.hasPrefix("python")
-            let splashInterpreter = !fixture && (path == splashPython || (python && path.hasPrefix(splashRoot + "/libexec/")))
-            guard path == llamaBinary || path == splashBinary || splashInterpreter || (observed.contains(pid) && (shell || python)) else {
-                continue
+                  info.pbi_pgid > 1 else { continue }
+            let group = pid_t(info.pbi_pgid)
+            membersByGroup[group, default: []].insert(pid)
+            guard let path = Self.executable(pid) else { continue }
+
+            func record(_ job: Job, canListen: Bool, matchesLeader: Bool) {
+                groups[job, default: []].insert(group)
+                if canListen { owners[job, default: []].insert(pid) }
+                if matchesLeader && group == pid && running[job] == pid { leaders[job] = pid }
             }
-            let args = Self.arguments(pid)
-            let llamaMatch = Self.ends(args, with: llama.arguments.dropFirst())
-            let splashMatch = Self.ends(args, with: splash.arguments.dropFirst())
-            let relayMatch = python && Self.ends(args, with: relay.arguments.dropFirst())
-            if path == llamaBinary || (llamaMatch && (shell || (fixture && python))) {
-                result[.llama, default: []].insert(pid)
-                if llamaMatch { configured[.llama, default: []].insert(pid) }
-            }
-            if path == splashBinary || splashInterpreter || (splashMatch && (shell || (fixture && python))) {
-                result[.splash, default: []].insert(pid)
-                if splashMatch { configured[.splash, default: []].insert(pid) }
-            }
-            if relayMatch {
-                result[.relay, default: []].insert(pid)
-                configured[.relay, default: []].insert(pid)
+
+            if path == llamaExecutable {
+                let matches = observed.contains(pid) && Self.ends(Self.arguments(pid), with: llama.arguments.dropFirst())
+                record(.llama, canListen: matches, matchesLeader: matches)
+            } else if path == splashExecutable {
+                // Splash execs into the formula's Python with rewritten arguments, retaining the launchd PID.
+                record(.splash, canListen: true, matchesLeader: true)
+            } else if path == splashEngine {
+                // The engine can outlive the HTTP parent and does not listen on the private HTTP port.
+                record(.splash, canListen: false, matchesLeader: false)
+            } else if observed.contains(pid) {
+                let name = URL(fileURLWithPath: path).lastPathComponent.lowercased()
+                if name.hasPrefix("python") && Self.ends(Self.arguments(pid), with: relay.arguments.dropFirst()) {
+                    record(.relay, canListen: true, matchesLeader: true)
+                } else if running[.splash] == pid && ["sh", "bash", "zsh"].contains(name) &&
+                            Self.ends(Self.arguments(pid), with: splash.arguments[...]) {
+                    record(.splash, canListen: false, matchesLeader: true)
+                }
             }
         }
-        return (result, configured)
+        let members = groups.mapValues { ids in Set(ids.flatMap { membersByGroup[$0, default: []] }) }
+        return (members, groups, leaders, owners)
     }
 
     private static func ends(_ args: [String], with expected: ArraySlice<String>) -> Bool {
@@ -345,11 +363,11 @@ final class MacSystem: SwitchSystem {
             .prefix(argc).map { String(decoding: $0, as: UTF8.self) }
     }
 
-    private static func require(_ binary: String, _ args: [String], failure: String) throws {
-        guard try command(binary, args).status == 0 else { throw Problem(failure) }
+    private static func require(_ binary: String, _ args: [String], failure: String, timeout: Duration = .seconds(8)) throws {
+        guard try command(binary, args, limit: timeout).status == 0 else { throw Problem(failure) }
     }
 
-    private static func command(_ binary: String, _ args: [String]) throws -> (status: Int32, text: String) {
+    private static func command(_ binary: String, _ args: [String], limit: Duration = .seconds(8)) throws -> (status: Int32, text: String) {
         let command = Process()
         let pipe = Pipe()
         command.executableURL = URL(fileURLWithPath: binary)
@@ -361,7 +379,9 @@ final class MacSystem: SwitchSystem {
         let timeout = DispatchWorkItem {
             if command.isRunning { kill(command.processIdentifier, SIGKILL) }
         }
-        DispatchQueue.global().asyncAfter(deadline: .now() + 8, execute: timeout)
+        let parts = limit.components
+        let seconds = max(0, Double(parts.seconds) + Double(parts.attoseconds) / 1e18)
+        DispatchQueue.global().asyncAfter(deadline: .now() + seconds, execute: timeout)
         defer { timeout.cancel() }
         let data = pipe.fileHandleForReading.readDataToEndOfFile()
         command.waitUntilExit()

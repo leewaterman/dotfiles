@@ -46,6 +46,15 @@ final class SwitcherTests: XCTestCase {
         XCTAssertEqual(system.exitsAndStarts.filter { $0 == .start(.llama) }.count, 1)
     }
 
+    func testBootoutErrorIsNotFinalWhileTheOutgoingJobDrains() async throws {
+        let system = ServiceFixture(.splash)
+        system.delayedBootout = .splash
+        let result = await controller(system).switchFrom(.splash)
+        XCTAssertEqual(result, .serving(.llama))
+        XCTAssertEqual(system.exitsAndStarts, [.exit(.relay), .exit(.splash), .start(.llama)])
+        XCTAssertEqual(system.enabled, [.llama])
+    }
+
     func testUnloadedButLingeringEngineBlocksTargetAndPersistsRecoveryReason() async throws {
         let system = ServiceFixture(.llama)
         system.lingering = .llama
@@ -53,6 +62,7 @@ final class SwitcherTests: XCTestCase {
         let result = await switcher.switchFrom(.llama)
         guard case .unavailable(let reason) = result else { return XCTFail("Expected unavailable, got \(result)") }
         XCTAssertTrue(reason.contains("llama.cpp did not exit"))
+        XCTAssertTrue(reason.contains("Reopen the app to recover"))
         XCTAssertFalse(system.exitsAndStarts.contains(.start(.splash)))
         let nextStatus = await switcher.status()
         XCTAssertEqual(nextStatus, result)
@@ -113,6 +123,8 @@ private final class ServiceFixture {
     var processes: [Job: Set<pid_t>]
     var exitsAndStarts: [Event] = []
     var lingering: Job?
+    var delayedBootout: Job?
+    var pendingExit: (job: Job, observations: Int)?
     var foreignPort: Int?
     var refuseRestart: Job?
     var faults: [Job: Fault] = [:]
@@ -131,6 +143,14 @@ private final class ServiceFixture {
 
 extension ServiceFixture: SwitchSystem {
     func snapshot() throws -> Snapshot {
+        if let pending = pendingExit {
+            if pending.observations == 0 {
+                pendingExit = nil
+                unload(pending.job)
+            } else {
+                pendingExit = (pending.job, pending.observations - 1)
+            }
+        }
         let listeners = processes.map { job, _ in
             Listener(pid: Self.pid(job), address: job == .splash ? "127.0.0.1" : "*",
                      port: job == .splash ? 18080 : 8080, ipv4: true)
@@ -167,6 +187,7 @@ extension ServiceFixture: SwitchSystem {
     }
 
     func hasExited(_ pid: pid_t) -> Bool { !processes.values.contains(where: { $0.contains(pid) }) }
+    func groupHasExited(_ pgid: pid_t) -> Bool { hasExited(pgid) }
 
     func enable(_ job: Job) throws { enabled.insert(job) }
     func disable(_ job: Job) throws { enabled.remove(job) }
@@ -183,8 +204,17 @@ extension ServiceFixture: SwitchSystem {
         exitsAndStarts.append(.start(job))
     }
 
-    func bootout(_ job: Job) throws {
+    func bootout(_ job: Job, timeout: Duration) throws {
         XCTAssertFalse(enabled.contains(job))
+        if delayedBootout == job {
+            pendingExit = (job, 1)
+            delayedBootout = nil
+            throw Problem("bootout returned before the job exited")
+        }
+        unload(job)
+    }
+
+    private func unload(_ job: Job) {
         loaded.remove(job)
         if lingering != job {
             processes.removeValue(forKey: job)

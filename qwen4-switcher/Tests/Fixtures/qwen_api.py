@@ -2,6 +2,9 @@ import fcntl
 import json
 import os
 import signal
+import subprocess
+import sys
+import time
 import urllib.request
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
@@ -55,6 +58,16 @@ def shutdown(*_):
     raise SystemExit(0)
 
 
+if role == 'native':
+    # The native process retains the inherited model lock after the HTTP parent exits.
+    signal.signal(signal.SIGTERM, signal.SIG_IGN)
+    record('ready')
+    deadline = time.monotonic() + 45
+    while not os.path.exists(os.environ['QWEN_RELEASE']) and time.monotonic() < deadline:
+        time.sleep(0.02)
+    record('exit')
+    sys.exit(0)
+
 signal.signal(signal.SIGTERM, shutdown)
 with open(os.environ['QWEN_ENGINE_LOCK'], 'a', encoding='utf-8') as lock:
     if role != 'relay':
@@ -63,6 +76,10 @@ with open(os.environ['QWEN_ENGINE_LOCK'], 'a', encoding='utf-8') as lock:
         except BlockingIOError:
             record('overlap')
             raise
+    if role == 'splash':
+        child_env = dict(os.environ, QWEN_ROLE='native')
+        subprocess.Popen([os.environ['QWEN_NATIVE'], '-u', os.environ['QWEN_SCRIPT'], 'serve-native'],
+                         env=child_env, pass_fds=(lock.fileno(),))
     with HTTPServer(('127.0.0.1', private_port if role == 'splash' else public_port), API) as server:
         record('ready')
         try:

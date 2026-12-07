@@ -46,6 +46,8 @@ struct Snapshot: Equatable {
     var running: [Job: pid_t]
     var processes: [Job: Set<pid_t>]
     var listeners: Set<Listener>
+    var groups: [Job: Set<pid_t>] = [:]
+    var endpointOwners: [Job: Set<pid_t>] = [:]
 }
 
 protocol SwitchSystem {
@@ -55,10 +57,11 @@ protocol SwitchSystem {
     func ownsEndpoint(_ job: Job, in snapshot: Snapshot) -> Bool
     func verify(_ job: Job) async throws
     func hasExited(_ pid: pid_t) -> Bool
+    func groupHasExited(_ pgid: pid_t) -> Bool
     func enable(_ job: Job) throws
     func disable(_ job: Job) throws
     func bootstrap(_ job: Job) throws
-    func bootout(_ job: Job) throws
+    func bootout(_ job: Job, timeout: Duration) throws
 }
 
 struct Transaction: Codable {
@@ -89,7 +92,7 @@ struct Journal {
     func read() throws -> Transaction? {
         do { return try JSONDecoder().decode(Transaction.self, from: Data(contentsOf: file)) }
         catch let error as CocoaError where error.code == .fileReadNoSuchFile { return nil }
-        catch { throw Problem("Cannot read the saved switch. No jobs were changed.") }
+        catch { throw Problem("Cannot read the saved switch. No jobs were changed. See manual recovery in the README.") }
     }
 
     func save(_ transaction: Transaction) throws {
@@ -106,7 +109,8 @@ actor Switcher {
     private let startLimit: Duration
     private let poll: Duration
 
-    init(journal: Journal, stopLimit: Duration = .seconds(30), startLimit: Duration = .seconds(180),
+    // Splash may spend 15 seconds each on graceful and forced engine shutdown.
+    init(journal: Journal, stopLimit: Duration = .seconds(35), startLimit: Duration = .seconds(180),
          poll: Duration = .milliseconds(350), system: @escaping () throws -> any SwitchSystem) {
         self.journal = journal
         self.system = system
@@ -118,22 +122,18 @@ actor Switcher {
     func status(recover: Bool = false) async -> Status {
         await locked {
             let pending = try self.journal.read()
-            if let pending, !recover {
-                return .unavailable(pending.failure ?? "An interrupted switch is saved. Reopen the app to recover.")
-            }
-            let system = try self.system()
             if let pending {
-                return try await self.restore(pending, using: system, note: "Recovered the interrupted switch.")
+                guard recover else { return self.pendingStatus(pending.failure) }
+                do { return try await self.restore(pending, using: self.system(), note: "Recovered the interrupted switch.") }
+                catch { return self.recordRecoveryFailure(pending, "Recovery failed: \(error.localizedDescription)") }
             }
-            return .serving(try await self.serving(using: system))
+            return .serving(try await self.serving(using: self.system()))
         }
     }
 
     func switchFrom(_ source: Engine) async -> Status {
         await locked {
-            guard try self.journal.read() == nil else {
-                return .unavailable("An interrupted switch is saved. Reopen the app to recover.")
-            }
+            if let pending = try self.journal.read() { return self.pendingStatus(pending.failure) }
             let system = try self.system()
             let current = try await self.serving(using: system)
             guard current == source else {
@@ -155,15 +155,21 @@ actor Switcher {
             } catch {
                 let failure = error.localizedDescription
                 do { return try await self.restore(transaction, using: system, note: "Switch failed: \(failure)") }
-                catch {
-                    let detail = "\(failure) Recovery failed: \(error.localizedDescription)"
-                    transaction.failure = detail
-                    do { try self.journal.save(transaction) }
-                    catch { return .unavailable("\(detail) The failure reason could not be saved.") }
-                    return .unavailable(detail)
-                }
+                catch { return self.recordRecoveryFailure(transaction, "\(failure) Recovery failed: \(error.localizedDescription)") }
             }
         }
+    }
+
+    private func pendingStatus(_ reason: String?) -> Status {
+        .unavailable("\(reason ?? "An interrupted switch is saved.") Reopen the app to recover. If recovery still fails, see manual recovery in the README.")
+    }
+
+    private func recordRecoveryFailure(_ transaction: Transaction, _ reason: String) -> Status {
+        var pending = transaction
+        pending.failure = reason
+        do { try journal.save(pending) }
+        catch { return pendingStatus("\(reason) The failure reason could not be saved.") }
+        return pendingStatus(reason)
     }
 
     private func locked(_ body: () async throws -> Status) async -> Status {
@@ -235,19 +241,24 @@ actor Switcher {
     private func stop(_ engine: Engine, using system: any SwitchSystem) async throws {
         let initial = try await stableInspection(system)
         var outgoing = Set(engine.startOrder.flatMap { initial.processes[$0, default: []] })
+        var groups = Set(engine.startOrder.flatMap { initial.groups[$0, default: []] })
         for job in engine.startOrder.reversed() { try system.disable(job) }
+        let deadline = ContinuousClock.now + stopLimit
+        var bootoutError: String?
         for job in engine.startOrder.reversed() {
             let before = try await stableInspection(system)
             outgoing.formUnion(before.processes[job, default: []])
-            if before.loaded.contains(job) {
-                do { try system.bootout(job) }
-                catch {
-                    if try await stableInspection(system).loaded.contains(job) { throw error }
-                }
+            groups.formUnion(before.groups[job, default: []])
+            if before.loaded.contains(job), ContinuousClock.now < deadline {
+                do { try system.bootout(job, timeout: ContinuousClock.now.duration(to: deadline)) }
+                catch { bootoutError = error.localizedDescription }
             }
         }
-        try await wait(limit: stopLimit, fallback: "\(engine.title) did not exit in time.") {
-            try self.stopped(engine, in: self.inspect(system)) && outgoing.allSatisfy { system.hasExited($0) }
+        // bootout can return before launchd and the engine have finished stopping the group.
+        let failure = "\(engine.title) did not exit in time." + (bootoutError.map { " \($0)" } ?? "")
+        try await wait(limit: ContinuousClock.now.duration(to: deadline), fallback: failure) {
+            try self.stopped(engine, in: self.inspect(system)) && outgoing.allSatisfy { system.hasExited($0) } &&
+                groups.allSatisfy { system.groupHasExited($0) }
         }
     }
 

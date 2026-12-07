@@ -22,7 +22,7 @@ if [[ -e "$app" || -L "$app" || -e "$agent" || -L "$agent" ]] || /bin/launchctl 
 fi
 journal="$HOME/Library/Application Support/Qwen4 Switcher/transaction.json"
 if [[ -e "$journal" || -L "$journal" ]]; then
-  echo 'A switch is pending recovery. Resolve it before installing another copy.' >&2
+  echo 'A switch is pending recovery. See manual recovery in the README before reinstalling.' >&2
   exit 1
 fi
 

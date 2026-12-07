@@ -111,6 +111,14 @@ rm "$HOME/Library/LaunchAgents/local.qwen4.switcher.plist"
 rm -r "$HOME/Applications/Qwen4 Switcher.app"
 ```
 
+### If recovery cannot finish
+
+Quit the switcher before changing anything manually. If an agent or the relay changed during the switch, restore its previous file or package version and reopen the app to retry automatic recovery. If it still cannot recover, use the saved `transaction.json` in `~/Library/Application Support/Qwen4 Switcher` to identify the previous engine. Keep this record while you investigate.
+
+Use `launchctl list` and `lsof -nP -iTCP:8080,18080 -sTCP:LISTEN` to distinguish the three Qwen4 jobs from unrelated listeners. Restore one engine using only its existing agents: disable and unload the other set, and wait for its processes, children, and listeners to exit before enabling and bootstrapping the chosen set. For Splash, start the loopback server before the relay; when stopping Splash, unload the relay first. Leave Tailscale and any unexplained listener untouched. If you cannot confirm ownership or teardown, stop and investigate rather than starting another engine.
+
+Only after one set is healthy, has the expected model and 65,536-token context, and is the only one enabled for login, move `transaction.json` out of that folder as a backup. Then reopen the app. Do not remove the journal to bypass an ownership conflict or an unconfirmed shutdown.
+
 The Swift gate can also exercise the real GUI-domain lifecycle using uniquely named disposable jobs on loopback ports. It does not start an inference engine or use the Qwen4 or Tailscale ports:
 
 ```sh
