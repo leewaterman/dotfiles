@@ -35,10 +35,12 @@
     onActivation.cleanup = "zap";  # remove anything not listed here
     onActivation.autoUpdate = true;
     onActivation.extraFlags = [ "--force" ];
+    taps = [ "incoai/tap" ];
     brews = [
       "gh"
       "herdr"
       "llama.cpp"  # llama-server, used by ~/Models/bin/start-qwen-flash-next.sh
+      "incoai/tap/splash"
       "mas"  # Mac App Store CLI, used below to install Xcode
       # cordova-ios: CocoaPods for plugins, ios-deploy to run on a real iPhone
       "cocoapods"
