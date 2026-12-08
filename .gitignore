@@ -11,6 +11,8 @@ home/.config/herdr/sessions/
 .DS_Store
 result
 result-*
+/qwen4-switcher/.build/
+/qwen4-switcher/.swiftpm/
 
 # Pi credentials and Home Manager adoption backups stay local
 /home/.pi/agent/auth.json

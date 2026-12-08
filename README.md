@@ -88,6 +88,49 @@ Edit the config files in place, then apply:
 That's it.
 No separate build-and-copy step.
 
+## Optional Qwen4 menu bar switcher
+
+If this Mac already serves Qwen4 with the `local.qwen4.server`, `local.qwen4.splash`, and `local.qwen4.relay` user LaunchAgents, the switcher lets you change engines without changing client settings. It reuses those agents and their model files; it does not create or edit them. Splash and its Homebrew tap are declared for future rebuilds. Installing the switcher does not require a rebuild or administrator access.
+
+From a Terminal in the logged-in user’s GUI session, with Swift and the engines already installed:
+
+```sh
+cd qwen4-switcher
+swift test
+swift build -c release
+./install.sh "$(swift build -c release --show-bin-path)/QwenSwitcher"
+```
+
+Open **Qwen4** in the menu bar. The app names an engine only after checking the launchd jobs, listeners, health, model ID, and 65,536-token context. Pick **Switch to Splash** or **Switch to llama.cpp**. Active requests may be interrupted while the old engine exits and the new one loads. Port 8080, the model ID, and the existing client routes stay the same. If the target fails to start, the app attempts to restore the previous engine and reports whether it could verify recovery. If a switch is interrupted, reopen the app to resume recovery. Do not start or stop the three jobs manually during a switch.
+
+The installed app's own LaunchAgent starts it at login. Quit closes only the menu app; the selected engine keeps serving and starts at the next login. To remove or replace the app, quit it first after any switch has completed, then unload and remove only the switcher's own agent and bundle:
+
+```sh
+launchctl bootout "gui/$(id -u)/local.qwen4.switcher" # Skip if the agent is already unloaded.
+rm "$HOME/Library/LaunchAgents/local.qwen4.switcher.plist"
+rm -r "$HOME/Applications/Qwen4 Switcher.app"
+```
+
+### After updating an engine or its agent
+
+An engine can keep running from the old Homebrew install after the executable path changes. The menu reports **Conflict** and names the affected job instead of offering a switch.
+
+If you just upgraded the serving engine and no switch is pending, restart only its job after active requests finish. For llama.cpp, run `launchctl kickstart -k "gui/$(id -u)/local.qwen4.server"`; for Splash, run `launchctl kickstart -k "gui/$(id -u)/local.qwen4.splash"`. This briefly interrupts service. If you edited the agent plist, log out and back in to reload it. Wait for the menu to verify the serving engine before switching. For a pending switch, use the recovery steps below instead.
+
+### If recovery cannot finish
+
+Quit the switcher before changing anything manually. If an agent or the relay changed during the switch, restore its previous file or package version and reopen the app to retry automatic recovery. If it still cannot recover, use the saved `transaction.json` in `~/Library/Application Support/Qwen4 Switcher` to identify the previous engine. Keep this record while you investigate.
+
+Use `launchctl list` and `lsof -nP -iTCP:8080,18080 -sTCP:LISTEN` to distinguish the three Qwen4 jobs from unrelated listeners. Restore one engine using only its existing agents: disable and unload the other set, and wait for its processes, children, and listeners to exit before enabling and bootstrapping the chosen set. For Splash, start the loopback server before the relay; when stopping Splash, unload the relay first. Leave Tailscale and any unexplained listener untouched. If you cannot confirm ownership or teardown, stop and investigate rather than starting another engine.
+
+Only after one set is healthy, has the expected model and 65,536-token context, and is the only one enabled for login, move `transaction.json` out of that folder as a backup. Then reopen the app. Do not remove the journal to bypass an ownership conflict or an unconfirmed shutdown.
+
+The Swift gate can also exercise the real GUI-domain lifecycle using uniquely named disposable jobs on loopback ports. It does not start an inference engine or use the Qwen4 or Tailscale ports:
+
+```sh
+QWEN_FIXTURE_ROOT="${TMPDIR:-/tmp}" QWEN_FIXTURE_PREFIX="local.qwen4.fixture.$(uuidgen)" swift test
+```
+
 ## Make it yours
 
 This repo is mine.
