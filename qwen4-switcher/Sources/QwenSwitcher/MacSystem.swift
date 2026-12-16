@@ -178,7 +178,8 @@ final class MacSystem: SwitchSystem {
         let snapshot = Snapshot(loaded: Set(jobs.keys), running: running, processes: processes, listeners: sockets, groups: groups, endpointOwners: owners)
         if let job = Job.allCases.first(where: { running[$0] != leaders[$0] }) {
             let awaitingExec = !sockets.contains { $0.pid == running[job] } && (try? checkOwnership(snapshot)) != nil
-            throw UnverifiedJob(job: job, label: layout.label(job), awaitingExec: awaitingExec)
+            let replaced = running[job].map(Self.programDeleted) ?? false
+            throw UnverifiedJob(job: job, label: layout.label(job), awaitingExec: awaitingExec, replacedProgram: replaced)
         }
         return snapshot
     }
@@ -347,6 +348,12 @@ final class MacSystem: SwitchSystem {
         var bytes = [CChar](repeating: 0, count: 4096)
         guard proc_pidpath(pid, &bytes, UInt32(bytes.count)) > 0 else { return nil }
         return String(cString: bytes)
+    }
+
+    /// ENOENT from proc_pidpath on a live process means its executable was unlinked after launch.
+    private static func programDeleted(_ pid: pid_t) -> Bool {
+        var bytes = [CChar](repeating: 0, count: 4096)
+        return proc_pidpath(pid, &bytes, UInt32(bytes.count)) <= 0 && errno == ENOENT
     }
 
     private static func arguments(_ pid: pid_t) -> [String] {

@@ -74,6 +74,62 @@ final class GUIDomainTests: XCTestCase {
         print("Disposable GUI-domain handoffs: \(events.joined(separator: ", ")); Splash and relay disabled for login after return.")
     }
 
+    /// Bug: after an Xcode update deleted the relay's Python, the menu showed a generic conflict. It must still fail closed but name the cause.
+    func testRelayRunningADeletedProgramFailsClosedNamingTheReplacedProgram() async throws {
+        let env = ProcessInfo.processInfo.environment
+        guard let root = env["QWEN_FIXTURE_ROOT"], let prefix = env["QWEN_FIXTURE_PREFIX"],
+              prefix.hasPrefix("local.qwen4.fixture."), UUID(uuidString: String(prefix.dropFirst("local.qwen4.fixture.".count))) != nil else {
+            throw XCTSkip("Set the disposable GUI-domain fixture root and unique label prefix.")
+        }
+        let folder = URL(fileURLWithPath: root).appendingPathComponent(prefix + "-replaced", isDirectory: true)
+        let domain = "gui/\(getuid())"
+        let ports = try unusedPorts()
+        let layout = AgentLayout(folder: folder, prefix: prefix, publicPort: ports.0, privatePort: ports.1,
+                                 publicHost: "127.0.0.1", allowTailscale: false)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+        defer {
+            try? Data().write(to: folder.appendingPathComponent("release-native"))
+            for job in Job.allCases { _ = try? launchctl(["bootout", "\(domain)/\(layout.label(job))"]) }
+            for job in Job.allCases { _ = try? launchctl(["enable", "\(domain)/\(layout.label(job))"]) }
+            try? FileManager.default.removeItem(at: folder)
+        }
+        try prepare(layout)
+        let home = try command("/usr/bin/python3", ["-c", "import sys; print(sys.base_prefix)"])
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let bundle = folder.appendingPathComponent("Xcode.app/Resources/Python.app", isDirectory: true)
+        let runtime = bundle.appendingPathComponent("Contents/MacOS/Python")
+        try FileManager.default.createDirectory(at: runtime.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try FileManager.default.copyItem(at: URL(fileURLWithPath: home).appendingPathComponent("Resources/Python.app/Contents/MacOS/Python"), to: runtime)
+        let link = folder.appendingPathComponent("Xcode.app/Python3")
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: URL(fileURLWithPath: home).appendingPathComponent("Python3"))
+        var plist = try XCTUnwrap(PropertyListSerialization.propertyList(from: Data(contentsOf: layout.plist(.relay)), format: nil) as? [String: Any])
+        var args = try XCTUnwrap(plist["ProgramArguments"] as? [String])
+        args[0] = runtime.path
+        plist["ProgramArguments"] = args
+        try PropertyListSerialization.data(fromPropertyList: plist, format: .xml, options: 0).write(to: layout.plist(.relay))
+        let system = try MacSystem(layout: layout)
+        for job in Engine.splash.startOrder { try system.disable(job) }
+        try system.enable(.llama)
+        try system.bootstrap(.llama)
+        let switcher = Switcher(journal: Journal(folder: folder.appendingPathComponent("journal")), stopLimit: .seconds(5),
+                                startLimit: .seconds(8), poll: .milliseconds(100)) { try MacSystem(layout: layout) }
+        let initial = await ready(switcher)
+        XCTAssertEqual(initial, .serving(.llama))
+        let before = await switcher.switchFrom(.llama)
+        XCTAssertEqual(before, .serving(.splash))
+
+        // An installer moves the old bundle aside and deletes it; the running process keeps its mapping.
+        let trash = folder.appendingPathComponent("installer-trash", isDirectory: true)
+        try FileManager.default.moveItem(at: folder.appendingPathComponent("Xcode.app"), to: trash)
+        try FileManager.default.removeItem(at: trash)
+        try FileManager.default.createDirectory(at: runtime.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try FileManager.default.copyItem(at: URL(fileURLWithPath: home).appendingPathComponent("Resources/Python.app/Contents/MacOS/Python"), to: runtime)
+        let after = await switcher.status()
+        guard case .conflict(let message) = after else { return XCTFail("Expected a conflict, got \(after)") }
+        XCTAssertTrue(message.contains("replaced or deleted"), message)
+        XCTAssertTrue(message.contains("Restart that job"), message)
+    }
+
     private func trace(in folder: URL) throws -> [String] {
         try String(contentsOf: folder.appendingPathComponent("trace"), encoding: .utf8)
             .split(separator: "\n").map(String.init)

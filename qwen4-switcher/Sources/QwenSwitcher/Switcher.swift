@@ -38,9 +38,14 @@ struct UnverifiedJob: LocalizedError {
     let job: Job
     let label: String
     let awaitingExec: Bool
+    /// The job's process is alive but its executable file is gone, as after an update deleted the program it was started from.
+    var replacedProgram = false
 
     var errorDescription: String? {
-        "The \(label) job does not match its agent configuration. If you upgraded its engine or edited its agent, restart the job or log out and back in. See the README."
+        if replacedProgram {
+            return "The \(label) job is still running a program that an update replaced or deleted, so it cannot be verified. Restart that job, then check again. See the README."
+        }
+        return "The \(label) job does not match its agent configuration. If you upgraded its engine or edited its agent, restart the job or log out and back in. See the README."
     }
 }
 

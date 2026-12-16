@@ -115,7 +115,9 @@ rm -r "$HOME/Applications/Qwen4 Switcher.app"
 
 An engine can keep running from the old Homebrew install after the executable path changes. The menu reports **Conflict** and names the affected job instead of offering a switch.
 
-If you just upgraded the serving engine and no switch is pending, restart only its job after active requests finish. For llama.cpp, run `launchctl kickstart -k "gui/$(id -u)/local.qwen4.server"`; for Splash, run `launchctl kickstart -k "gui/$(id -u)/local.qwen4.splash"`. This briefly interrupts service. If you edited the agent plist, log out and back in to reload it. Wait for the menu to verify the serving engine before switching. For a pending switch, use the recovery steps below instead.
+If you just upgraded the serving engine and no switch is pending, restart only its job after active requests finish. For llama.cpp, run `launchctl kickstart -k "gui/$(id -u)/local.qwen4.server"`; for Splash, run `launchctl kickstart -k "gui/$(id -u)/local.qwen4.splash"`. This briefly interrupts service. If you edited the agent plist, log out and back in to reload it.
+
+The relay can hit the same conflict without any change to its agent. It usually runs on `/usr/bin/python3`, which hands off to Xcode's Python, so an Xcode update (including an automatic App Store one) deletes the program the running relay was started from. The relay keeps serving, but the switcher can no longer read its executable path and fails closed. The menu then says the job is "still running a program that an update replaced or deleted". Run `launchctl kickstart -k "gui/$(id -u)/local.qwen4.relay"` to restart only the relay. Wait for the menu to verify the serving engine before switching. For a pending switch, use the recovery steps below instead.
 
 ### If recovery cannot finish
 
