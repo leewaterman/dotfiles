@@ -88,6 +88,7 @@ final class GUIDomainTests: XCTestCase {
                                  publicHost: "127.0.0.1", allowTailscale: false)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
         defer {
+            try? Data().write(to: folder.appendingPathComponent("release-native"))
             for job in Job.allCases { _ = try? launchctl(["bootout", "\(domain)/\(layout.label(job))"]) }
             for job in Job.allCases { _ = try? launchctl(["enable", "\(domain)/\(layout.label(job))"]) }
             try? FileManager.default.removeItem(at: folder)
@@ -95,7 +96,7 @@ final class GUIDomainTests: XCTestCase {
         try prepare(layout)
         let home = try command("/usr/bin/python3", ["-c", "import sys; print(sys.base_prefix)"])
             .trimmingCharacters(in: .whitespacesAndNewlines)
-        let bundle = folder.appendingPathComponent("Xcode.app/Python.app", isDirectory: true)
+        let bundle = folder.appendingPathComponent("Xcode.app/Resources/Python.app", isDirectory: true)
         let runtime = bundle.appendingPathComponent("Contents/MacOS/Python")
         try FileManager.default.createDirectory(at: runtime.deletingLastPathComponent(), withIntermediateDirectories: true)
         try FileManager.default.copyItem(at: URL(fileURLWithPath: home).appendingPathComponent("Resources/Python.app/Contents/MacOS/Python"), to: runtime)
