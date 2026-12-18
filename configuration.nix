@@ -72,7 +72,17 @@
   system.activationScripts.postActivation.text = ''
     if [ ! -d /Applications/Xcode.app ]; then
       echo "installing Xcode from the Mac App Store (large download)..." >&2
-      if ! /opt/homebrew/bin/mas install 497799835; then
+      # `mas get`, not `mas install`: install only handles apps this Apple ID has
+      # already gotten, while get also acquires free apps it never has.
+      #
+      # mas drops from root back to the logged-in user for the App Store parts,
+      # and finds that user through SUDO_UID/SUDO_GID. Activation does not pass
+      # those through from the `sudo darwin-rebuild` that started it, so without
+      # them mas dies with "Failed to get sudo uid".
+      if ! SUDO_USER=${user} \
+           SUDO_UID="$(/usr/bin/id -u ${user})" \
+           SUDO_GID="$(/usr/bin/id -g ${user})" \
+           /opt/homebrew/bin/mas get 497799835; then
         echo "warning: Xcode install failed. Sign in to the App Store app, then run ./rebuild.sh again." >&2
       fi
     fi
