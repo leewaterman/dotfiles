@@ -36,6 +36,8 @@ final class SwitcherMenu: NSObject, NSApplicationDelegate, NSMenuDelegate {
         quit.isEnabled = true
         menu.addItem(quit)
         item.menu = menu
+        item.button?.image = QwenMark.image()
+        item.button?.imagePosition = .imageLeading
         render(.checking)
         refresh(recover: true)
         timer = Timer(timeInterval: 5, repeats: true) { [weak self] _ in
@@ -99,8 +101,8 @@ final class SwitcherMenu: NSObject, NSApplicationDelegate, NSMenuDelegate {
         case let .conflict(reason): (title, detail, target) = ("Conflict", reason, nil)
         case let .unavailable(reason): (title, detail, target) = ("Unavailable", reason, nil)
         }
-        item.button?.title = "Qwen4: \(title)"
-        item.button?.setAccessibilityLabel("Qwen4: \(title)")
+        item.button?.title = MenuBarTitle.title(for: title)
+        item.button?.setAccessibilityLabel(MenuBarTitle.accessibilityLabel(for: title))
         statusText.title = target == nil ? title : "\(title) is serving"
         detailText.isHidden = detail == nil
         if let detail {
@@ -124,6 +126,12 @@ final class SwitcherMenu: NSObject, NSApplicationDelegate, NSMenuDelegate {
         switchItem.isEnabled = target != nil && !busy
         if let target { switchItem.title = "Switch to \(target.title)" }
     }
+}
+
+/// The menu bar item shows the logo plus the state word alone; VoiceOver still hears the model name.
+enum MenuBarTitle {
+    static func title(for word: String) -> String { word }
+    static func accessibilityLabel(for word: String) -> String { "Qwen4: \(word)" }
 }
 
 @main
