@@ -40,7 +40,8 @@ private struct Agent: Decodable {
 }
 
 struct APICheck {
-    static let context = 65_536
+    static let llamaContext = 65_536
+    static let splashContext = 131_072
     let model: String
     let splashModel: String
     let publicPort: Int
@@ -68,13 +69,13 @@ struct APICheck {
         guard entries.count == 1 else { throw Problem("The exact expected model ID is missing or duplicated.") }
         if job == .llama {
             let props = try await get(port, "/props")
-            guard try JSONDecoder().decode(Props.self, from: props).default_generation_settings.n_ctx == Self.context else {
+            guard try JSONDecoder().decode(Props.self, from: props).default_generation_settings.n_ctx == Self.llamaContext else {
                 throw Problem("llama.cpp did not report a 65,536-token context.")
             }
         } else {
             let values = [entries[0].context_length, entries[0].max_model_len].compactMap { $0 }
-            guard !values.isEmpty, values.allSatisfy({ $0 == Self.context }) else {
-                throw Problem("Splash did not report a 65,536-token context.")
+            guard !values.isEmpty, values.allSatisfy({ $0 == Self.splashContext }) else {
+                throw Problem("Splash did not report a 131,072-token context.")
             }
         }
     }
@@ -124,10 +125,10 @@ final class MacSystem: SwitchSystem {
               let model = llama.value("--model", "-m"), let splashModel = splash.value("--model"),
               let weights = splash.value("--model-dir"), let draft = splash.value("--draft-model"),
               !llama.arguments.contains(where: { ["--alias", "-a", "--api-key", "--api-key-file"].contains($0.split(separator: "=", maxSplits: 1).first.map(String.init) ?? "") }),
-              llama.value("--ctx-size", "-c") == String(APICheck.context),
+              llama.value("--ctx-size", "-c") == String(APICheck.llamaContext),
               llama.value("--host") == layout.publicHost, llama.value("--port") == String(layout.publicPort),
               splash.arguments.dropFirst().first == "serve", splash.value("--host") == "127.0.0.1",
-              splash.value("--port") == String(layout.privatePort), splash.value("--max-context") == String(APICheck.context),
+              splash.value("--port") == String(layout.privatePort), splash.value("--max-context") == String(APICheck.splashContext),
               relay.arguments.count == 3, relay.arguments[1] == "-u", relay.arguments[2].hasSuffix(".py"),
               [model, weights, draft, relay.arguments[2]].allSatisfy({ $0.hasPrefix("/") && FileManager.default.isReadableFile(atPath: $0) }) else {
             throw Problem("Agent settings or model files do not match the required ports, model and context.")

@@ -92,7 +92,7 @@ final class SwitcherTests: XCTestCase {
             system.faults = [.relay: fault]
             let result = await controller(system).switchFrom(.llama)
             guard case .serving(.llama, let message) = result else { return XCTFail("Expected verified rollback, got \(result)") }
-            XCTAssertTrue(message?.contains(fault == .wrongID ? "model ID" : "65,536-token") == true)
+            XCTAssertTrue(message?.contains(fault == .wrongID ? "model ID" : "131,072-token") == true)
             XCTAssertEqual(system.exitsAndStarts,
                            [.exit(.llama), .start(.splash), .start(.relay), .exit(.relay), .exit(.splash), .start(.llama)])
             XCTAssertEqual(system.enabled, [.llama])
@@ -198,7 +198,7 @@ extension ServiceFixture: SwitchSystem {
         try await api.verify(job) { _, path in
             let id = job == .splash ? self.api.splashModel : self.api.model
             let fault = self.faults[job]
-            let context = fault == .wrongContext ? 32_768 : 65_536
+            let context = fault == .wrongContext ? 32_768 : (job == .llama ? 65_536 : 131_072)
             switch path {
             case "/health": return Data(#"{"status":"ok"}"#.utf8)
             case "/v1/models":

@@ -39,7 +39,7 @@ class API(BaseHTTPRequestHandler):
         elif self.path == '/v1/models':
             row = {'id': public_model if role == 'server' else splash_model, 'object': 'model'}
             if role == 'splash':
-                row.update(context_length=65_536, max_model_len=65_536)
+                row.update(context_length=131_072, max_model_len=131_072)
             data = {'object': 'list', 'data': [row]}
         elif self.path == '/props' and role == 'server':
             data = {'default_generation_settings': {'n_ctx': 65_536}}

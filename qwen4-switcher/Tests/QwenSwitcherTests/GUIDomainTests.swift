@@ -191,7 +191,7 @@ final class GUIDomainTests: XCTestCase {
                 args = [llama.path, "-u", script.path, "-m", model.path, "-c", "65536", "--host", layout.publicHost, "--port", String(layout.publicPort)]
             case .splash:
                 args = [launcher.path, "serve", "--model", "qwen4", "--model-dir", model.path, "--draft-model", model.path,
-                        "--max-context", "65536", "--host", "127.0.0.1", "--port", String(layout.privatePort)]
+                        "--max-context", "131072", "--host", "127.0.0.1", "--port", String(layout.privatePort)]
             case .relay:
                 args = ["/usr/bin/python3", "-u", script.path]
             }
